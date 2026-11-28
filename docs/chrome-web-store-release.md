@@ -11,19 +11,14 @@ This guide distinguishes:
 - **VideoPaste release gate** — work this repository still needs before a
   credible public submission.
 
-## Short answer
+## Published status
 
-VideoPaste's Chrome Web Store submission is pending review under Item ID
-`imfheadlgpfgpaiemfciehhbjkbhmjfl`. The extension ZIP, Store identity,
-privacy disclosures, and listing have been submitted. The remaining critical
-path is:
+The [Chrome Web Store listing](https://chromewebstore.google.com/detail/videopaste/imfheadlgpfgpaiemfciehhbjkbhmjfl)
+offered version 0.2.0 for installation when checked on 2026-11-27. Users
+still install the macOS companion separately using the source-build steps
+in the project README.
 
-1. Merge and publish the updated privacy policy and Store documentation.
-2. Provide a separately installable macOS companion app/native host.
-3. Test a Store installation end to end with the Store Item ID.
-4. Respond to any reviewer questions and publish after approval.
-
-## Current repository readiness
+## Initial submission checklist
 
 | Area | Status | Notes |
 | --- | --- | --- |
