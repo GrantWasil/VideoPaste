@@ -1,9 +1,9 @@
 # Firefox release and signing
 
-VideoPaste uses Mozilla's **unlisted** signing channel. Mozilla signs the XPI,
-but VideoPaste distributes it through GitHub Releases instead of publishing a
-searchable AMO listing. This fits the project's current public-beta
-distribution and keeps the extension installable after Firefox restarts.
+Starting with 0.2.2, VideoPaste submits stable releases to the **listed**
+channel on Firefox Add-ons (AMO). The store manages updates for those builds.
+Versions through 0.2.1 were signed through the **unlisted** channel and
+distributed on GitHub.
 
 The release workflow extracts the reproducible ZIP built by
 `scripts/package-firefox-extension.sh`, submits those exact contents, downloads
@@ -70,11 +70,11 @@ approve the protected environment only for a reviewed release tag.
 - `firefox-extension/amo-metadata.json` supplies repeatable private reviewer
   notes to AMO and is not included in the installable extension.
 - The manifest's `update_url` reads `updates.json` from the public
-  `firefox-updates` branch. Keep the URL stable because installed extensions
-  retain it until they update. The workflow creates the branch on the first
-  stable release with automatic updates. The feed records each signed
-  version's tag-specific XPI URL, SHA-256 hash, and Gecko minimum version.
-  Drafts and prereleases stay out of the feed.
+  `firefox-updates` branch in version 0.2.1. Keep the feed URL available for
+  those installations. The workflow advertises the approved store XPI there,
+  using its version-specific GitHub URL and SHA-256 hash. Installing that
+  package moves existing copies to AMO updates. Listed packages omit
+  `update_url`.
 
 `web-ext` 10.5.0 emits one Android compatibility warning because Firefox for
 Android did not support the consent manifest key until version 142. VideoPaste
@@ -95,8 +95,6 @@ review notes synchronized whenever data handling changes.
    - `chrome-extension/manifest.json` and `chrome-extension/package.json`
    - `App/Info.plist`: set `CFBundleShortVersionString` to the version and
      raise `CFBundleVersion`, the build number, by one
-   - the Firefox install badge at the top of `README.md`, which links to
-     `releases/download/v<version>/videopaste-firefox-<version>.xpi`
 
    AMO versions are immutable; every changed submission needs a new, higher
    version.
@@ -127,8 +125,9 @@ review notes synchronized whenever data handling changes.
    request. A real failure blocks the release.
 6. Merge the release commit, create tag `v<version>`, and publish the matching
    GitHub release. The tag and both extension version fields must match exactly.
-7. Approve the `firefox-release` environment deployment. The workflow validates
-   and submits the unlisted package, then attaches:
+7. Approve the `firefox-release` environment deployment. The workflow updates
+   the privacy policy from `PRIVACY.md`, submits the package to Mozilla, and
+   attaches the following after approval:
 
    - `videopaste-firefox-<version>.xpi` — Mozilla-signed installable extension.
    - `videopaste-firefox-<version>.zip` — exact unsigned source submitted.
@@ -138,15 +137,17 @@ review notes synchronized whenever data handling changes.
    unresolved validation or review messages. Test the release XPI in a clean
    Firefox 140+ profile, restart Firefox, and confirm the extension remains
    installed and can reach the registered native host.
-9. Verify the [update feed](https://raw.githubusercontent.com/GrantWasil/VideoPaste/refs/heads/firefox-updates/updates.json)
-   lists the new version and the XPI hash from `SHA256SUMS`. Once a previous
-   signed release with the feed is available, install it in a clean profile
-   and choose **Check for Updates** in `about:addons`. Verify the installed
-   version changes to the newly released version.
+9. Verify that the store allows installation and the
+   [migration feed](https://raw.githubusercontent.com/GrantWasil/VideoPaste/refs/heads/firefox-updates/updates.json)
+   lists the XPI hash from `SHA256SUMS`. To test migration, install 0.2.1 in
+   a clean Zen or Firefox profile and choose **Check for Updates** in
+   `about:addons`.
 
 The workflow can also be rerun manually with **Run workflow** and an existing
 release tag. It refuses to sign a version whose tag does not match the manifest
-and package versions.
+and package versions. If Mozilla review outlasts the workflow, use
+**Fetch an already approved AMO version** after the version is public. This
+downloads that exact version and completes GitHub asset and feed publication.
 
 ## Release checklist: live Reddit and X in Zen
 

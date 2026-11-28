@@ -1,9 +1,8 @@
 "use strict";
 
 // One tag describes one release: the Firefox extension, the Chrome extension
-// and the macOS app carry the same version, and the README installs that
-// release. The Firefox manifest is the reference because the release workflow
-// compares it with the tag.
+// and the macOS app carry the same version. The release workflow
+// compares the Firefox manifest version with the tag.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -52,13 +51,6 @@ recorded["App/Info.plist CFBundleShortVersionString"] = plistString(
   infoPlist,
   "CFBundleShortVersionString"
 );
-
-const badge = readText("README.md").match(
-  /releases\/download\/v([^/]+)\/videopaste-firefox-([^"/]+)\.xpi/
-);
-assert.ok(badge, "README.md must link its Firefox install badge to a release XPI");
-recorded["README.md Firefox badge tag"] = badge[1];
-recorded["README.md Firefox badge XPI"] = badge[2];
 
 const mismatches = Object.entries(recorded)
   .filter(([, version]) => version !== releaseVersion)

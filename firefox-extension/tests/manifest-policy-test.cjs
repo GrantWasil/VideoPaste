@@ -25,10 +25,9 @@ assert.match(
   /^[a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+$/,
   "Manifest V3 signing requires a stable Gecko extension ID"
 );
-assert.equal(
-  geckoSettings.update_url,
-  "https://raw.githubusercontent.com/GrantWasil/VideoPaste/refs/heads/firefox-updates/updates.json",
-  "Installed copies must be able to find future signed releases at the same HTTPS URL"
+assert.ok(
+  !Object.hasOwn(geckoSettings, "update_url"),
+  "Firefox Add-ons manages updates to the listed package"
 );
 assert.ok(
   Number.parseFloat(geckoSettings.strict_min_version) >= 140,
@@ -60,6 +59,10 @@ assert.match(
   "The native host allowed_extensions entry must match the Gecko extension ID"
 );
 const approvalNotes = amoMetadata.version?.approval_notes;
+assert.equal(amoMetadata.name["en-US"], manifest.name);
+assert.equal(amoMetadata.slug, "videopaste");
+assert.ok(amoMetadata.categories.firefox.includes("download-management"));
+assert.equal(amoMetadata.version.license, "MIT");
 assert.match(approvalNotes, /native host/i);
 assert.match(approvalNotes, /PRIVACY\.md/);
 assert.ok(
