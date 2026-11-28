@@ -69,7 +69,7 @@ struct ContentView: View {
       VStack(alignment: .leading, spacing: 3) {
         Text("VideoPaste")
           .font(.system(size: 24, weight: .bold, design: .rounded))
-        Text("Turn a Reddit or X video post into a file you can paste in Signal.")
+        Text("Turn a Reddit or X video into a file you can paste anywhere.")
           .font(.subheadline)
           .foregroundStyle(.secondary)
       }
@@ -100,7 +100,7 @@ struct ContentView: View {
       }
 
       Text(
-        "Paste a v.redd.it video link or an X/Twitter post link. Both need yt-dlp."
+        "Paste a v.redd.it media URL, an X/Twitter post link, or a direct .mp4/.mov link. Reddit and X links need yt-dlp."
       )
       .font(.caption)
       .foregroundStyle(.tertiary)
@@ -139,19 +139,25 @@ struct ContentView: View {
       HStack(spacing: 10) {
         Image(systemName: "command")
           .foregroundStyle(.secondary)
-        Text("After it finishes, switch to Signal and press ⌘V.")
+        Text("After it finishes, switch to your chat app and press ⌘V.")
           .foregroundStyle(.secondary)
       }
       .font(.callout)
 
     case .downloading:
       statusCard(color: .orange) {
-        VStack(alignment: .leading, spacing: 5) {
-          Text("Fetching the video…")
-            .font(.headline)
-          Text("Keep this window open. Most direct links finish in a few seconds.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
+        HStack(alignment: .center, spacing: 12) {
+          VStack(alignment: .leading, spacing: 5) {
+            Text("Fetching the video…")
+              .font(.headline)
+            Text("Keep this window open. Most direct links finish in a few seconds.")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
+          Spacer(minLength: 0)
+          Button("Cancel", role: .cancel, action: model.cancelDownload)
+            .buttonStyle(.bordered)
+            .keyboardShortcut(.cancelAction)
         }
       }
 
@@ -180,7 +186,7 @@ struct ContentView: View {
               model.showInFinder(video)
             }
             Spacer()
-            Text("Ready for ⌘V in Signal")
+            Text("Ready for ⌘V")
               .font(.caption.weight(.medium))
               .foregroundStyle(.green)
           }
@@ -305,7 +311,7 @@ struct ContentView: View {
         } label: {
           Label("Copy", systemImage: "doc.on.doc")
         }
-        .help("Copy this video for pasting in Signal")
+        .help("Copy this video to paste anywhere")
 
         Button {
           model.openRecentVideo(video)

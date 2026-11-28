@@ -20,6 +20,8 @@ final class AppModel: ObservableObject {
   private var historyStore: RecentVideoStore?
   private nonisolated(unsafe) var cleanupTimer: Timer?
   private nonisolated(unsafe) var historyObserver: (any NSObjectProtocol)?
+  private nonisolated(unsafe) var downloadTask: Task<Void, Never>?
+  private var activeDownloadID: UUID?
 
   init() {
     do {
@@ -50,6 +52,7 @@ final class AppModel: ObservableObject {
     if let historyObserver {
       DistributedNotificationCenter.default().removeObserver(historyObserver)
     }
+    downloadTask?.cancel()
   }
 
   var isDownloading: Bool {
@@ -62,8 +65,7 @@ final class AppModel: ObservableObject {
   func loadURLFromClipboardIfUseful() {
     guard inputURL.isEmpty,
       let value = NSPasteboard.general.string(forType: .string),
-      let url = try? VideoDownloader.parsedURL(from: value),
-      VideoDownloader.isSupportedSourceURL(url)
+      (try? AppDownloadValidator.validatedURL(from: value)) != nil
     else {
       return
     }
@@ -100,12 +102,23 @@ final class AppModel: ObservableObject {
       inputURL = sourceURL.absoluteString
       downloadAndCopy()
     } catch {
-      state = .failure("The browser button sent an invalid Reddit or X video link.")
+      state = .failure("VideoPaste received an invalid Reddit or X video link.")
     }
   }
 
   func clear() {
     inputURL = ""
+    state = .idle
+  }
+
+  func cancelDownload() {
+    guard isDownloading || downloadTask != nil else {
+      return
+    }
+
+    activeDownloadID = nil
+    downloadTask?.cancel()
+    downloadTask = nil
     state = .idle
   }
 
@@ -116,23 +129,54 @@ final class AppModel: ObservableObject {
 
     let sourceURL: URL
     do {
-      sourceURL = try VideoDownloader.parsedURL(from: inputURL)
+      sourceURL = try AppDownloadValidator.validatedURL(from: inputURL)
     } catch {
       state = .failure(error.localizedDescription)
       return
     }
 
+    let downloadID = UUID()
+    activeDownloadID = downloadID
     state = .downloading
 
-    Task {
+    downloadTask = Task { [weak self] in
       do {
         let video = try await VideoDownloader.download(from: sourceURL)
+        try Task.checkCancellation()
+        guard let self, self.activeDownloadID == downloadID else {
+          return
+        }
         try FileClipboardWriter.copy(video.fileURL)
-        recordInHistory(video)
-        state = .success(video)
-        runAutomaticCleanup()
+        self.recordInHistory(video)
+        self.activeDownloadID = nil
+        self.downloadTask = nil
+        self.state = .success(video)
+        self.runAutomaticCleanup()
+      } catch is CancellationError {
+        guard let self, self.activeDownloadID == downloadID else {
+          return
+        }
+        self.activeDownloadID = nil
+        self.downloadTask = nil
+        self.state = .idle
+      } catch let urlError as URLError where urlError.code == .cancelled {
+        guard let self, self.activeDownloadID == downloadID else {
+          return
+        }
+        self.activeDownloadID = nil
+        self.downloadTask = nil
+        self.state = .idle
       } catch {
-        state = .failure(error.localizedDescription)
+        guard let self, self.activeDownloadID == downloadID else {
+          return
+        }
+        self.activeDownloadID = nil
+        self.downloadTask = nil
+        if Task.isCancelled {
+          self.state = .idle
+        } else {
+          self.state = .failure(error.localizedDescription)
+        }
       }
     }
   }
