@@ -5,7 +5,7 @@
 <h1 align="center">VideoPaste</h1>
 
 <p align="center">
-  <a href="https://github.com/GrantWasil/VideoPaste/releases/download/v0.2.0/videopaste-firefox-0.2.0.xpi">
+  <a href="https://github.com/GrantWasil/VideoPaste/releases/download/v0.2.1/videopaste-firefox-0.2.1.xpi">
     <img src="https://img.shields.io/badge/Firefox-Install%20Extension-FF7139?style=for-the-badge&logo=firefoxbrowser&logoColor=white" alt="Install VideoPaste for Firefox">
   </a>
   <a href="https://chromewebstore.google.com/detail/imfheadlgpfgpaiemfciehhbjkbhmjfl">
@@ -24,12 +24,10 @@
 </p>
 
 > [!NOTE]
-> VideoPaste for macOS remains a source-distributed public beta. The
-> [Chrome Web Store submission](https://chromewebstore.google.com/detail/imfheadlgpfgpaiemfciehhbjkbhmjfl)
-> is pending review, so Chrome users must use the source build until Google
-> publishes it. Firefox releases that include a Mozilla-signed XPI install
-> persistently; development builds loaded through `about:debugging` remain
-> temporary.
+> VideoPaste for macOS remains a source-distributed public beta. The Chrome
+> extension is available from the
+> [Chrome Web Store](https://chromewebstore.google.com/detail/imfheadlgpfgpaiemfciehhbjkbhmjfl).
+> Firefox and Zen can install the Mozilla-signed XPI from GitHub Releases.
 
 <img width="800" height="789" alt="CleanShot 2026-07-24 at 20 44 02" src="https://github.com/user-attachments/assets/4de203eb-8f66-40ca-a5c8-3a6229e09276" />
 
@@ -97,21 +95,19 @@ helper. Build and register those components:
 5. Restart Firefox once and confirm VideoPaste remains listed in
    `about:addons`.
 
-The self-distributed extension does not update automatically. Repeat the XPI
-installation with each newer release, as described under
-[Updating](#updating).
+Firefox and Zen automatically update signed installations starting with 0.2.1
+when add-on updates are enabled.
 
 ## Updating
 
 The extensions and the app are released together under one version. Update the
 extension first, then the app.
 
-1. **Firefox:** install the new XPI. Firefox does not update this extension by
-   itself. Download `videopaste-firefox-<version>.xpi` from the newest
-   [VideoPaste release](https://github.com/GrantWasil/VideoPaste/releases), or
-   through the install badge at the top of this page. In `about:addons`, open
-   the gear menu, choose **Install Add-on From File…**, and select the XPI. It
-   replaces the installed version.
+1. **Firefox and Zen** update VideoPaste automatically starting with 0.2.1.
+   If you have 0.2.0 or earlier, install the current signed XPI from the
+   [VideoPaste release](https://github.com/GrantWasil/VideoPaste/releases) once
+   using **Install Add-on From File…** in `about:addons`. You can check for
+   later versions from the gear menu in `about:addons`.
 2. **Chrome:** nothing to do. Chrome updates an extension installed from the
    Chrome Web Store by itself once the Store publishes the new version. An
    unpacked source build updates with step 3: afterwards, reload it in

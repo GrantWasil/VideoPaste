@@ -140,7 +140,7 @@ jobs:
           retention-days: 90
 
   publish:
-    name: Attach assets to GitHub release
+    name: Publish signed assets and Firefox updates
     needs:
       - build-and-sign
     runs-on: ubuntu-latest
@@ -149,6 +149,12 @@ jobs:
       contents: write
 
     steps:
+      - name: Check out release tag
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: ${{ env.RELEASE_TAG }}
+
       - name: Download signed release assets
         uses: actions/download-artifact@v4
         with:
@@ -160,9 +166,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build-and-sign.outputs.version }}
         run: |
+          xpi="videopaste-firefox-$VERSION.xpi"
+          assets="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[].name')"
+          if [[ $'\n'"$assets"$'\n' == *$'\n'"$xpi"$'\n'* ]]; then
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --pattern "$xpi" --dir existing-release
+            cmp "existing-release/$xpi" "firefox-release/$xpi"
+          else
+            gh release upload "$RELEASE_TAG" "firefox-release/$xpi" --repo "$GITHUB_REPOSITORY"
+          fi
           gh release upload "$RELEASE_TAG" \
-            "firefox-release/videopaste-firefox-$VERSION.xpi" \
             "firefox-release/videopaste-firefox-$VERSION.zip" \
             "firefox-release/SHA256SUMS" \
             --clobber \
             --repo "$GITHUB_REPOSITORY"
+
+      - name: Update the stable Firefox feed
+        if: github.repository == 'GrantWasil/VideoPaste'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build-and-sign.outputs.version }}
+        run: |
+          stable="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease) | not')"
+          if [[ "$stable" != true ]]; then
+            exit 0
+          fi
+          if ! node -e 'process.exit(require("./firefox-extension/manifest.json").browser_specific_settings.gecko.update_url ? 0 : 1)'; then
+            echo "This release predates the Firefox update feed."
+            exit 0
+          fi
+          gh auth setup-git --hostname github.com --force
+          bash scripts/publish-firefox-update.sh "firefox-release/videopaste-firefox-$VERSION.xpi" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"

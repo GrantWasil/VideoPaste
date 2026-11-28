@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VideoPaste",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Sends a Reddit or X video URL you choose to the local VideoPaste helper so it can download and copy the video.",
   "homepage_url": "https://github.com/GrantWasil/VideoPaste",
   "icons": {
@@ -11,6 +11,7 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "videopaste@grantwasil",
+      "update_url": "https://raw.githubusercontent.com/GrantWasil/VideoPaste/refs/heads/firefox-updates/updates.json",
       "strict_min_version": "140.0",
       "data_collection_permissions": {
         "required": [

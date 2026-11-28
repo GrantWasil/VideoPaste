@@ -27,9 +27,10 @@ Optionally verify the checksum, then:
 3. Select the downloaded XPI.
 4. Restart Firefox and confirm VideoPaste remains installed.
 
-Release XPIs are Mozilla-signed and persist across browser restarts. This
-self-distributed extension is upgraded manually by installing the newer
-release XPI.
+Release XPIs are Mozilla-signed and persist across browser restarts. Firefox
+and Zen automatically update VideoPaste starting with 0.2.1 when add-on
+updates are enabled. Install a current signed XPI once to upgrade from 0.2.0
+or earlier.
 
 ## Install a development build
 

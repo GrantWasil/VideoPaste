@@ -8,12 +8,14 @@ distribution and keeps the extension installable after Firefox restarts.
 The release workflow extracts the reproducible ZIP built by
 `scripts/package-firefox-extension.sh`, submits those exact contents, downloads
 the signed XPI, retains both files as a GitHub Actions artifact, and attaches
-them plus `SHA256SUMS` to the existing GitHub release.
+them plus `SHA256SUMS` to the existing GitHub release. After the assets are
+available, it advertises the signed XPI to Firefox and Zen for stable releases.
 
 Relevant Mozilla documentation:
 
 - [Signing and distribution overview](https://extensionworkshop.com/documentation/publish/signing-and-distribution-overview/)
 - [Self-distribution](https://extensionworkshop.com/documentation/publish/self-distribution/)
+- [Automatic updates](https://extensionworkshop.com/documentation/manage/updating-your-extension/)
 - [`web-ext` signing](https://extensionworkshop.com/documentation/develop/getting-started-with-web-ext/#sign-your-extension-for-self-distribution)
 - [Add-on policies](https://extensionworkshop.com/documentation/publish/add-on-policies/)
 - [Firefox data-collection consent](https://extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/)
@@ -67,10 +69,12 @@ approve the protected environment only for a reviewed release tag.
   source-code upload is not needed.
 - `firefox-extension/amo-metadata.json` supplies repeatable private reviewer
   notes to AMO and is not included in the installable extension.
-- There is no `update_url`. Self-distributed installations are upgraded
-  manually from a newer GitHub Release. Adding automatic updates later requires
-  a stable HTTPS update manifest and hosting that serves XPI files with
-  Mozilla's required MIME type.
+- The manifest's `update_url` reads `updates.json` from the public
+  `firefox-updates` branch. Keep the URL stable because installed extensions
+  retain it until they update. The workflow creates the branch on the first
+  stable release with automatic updates. The feed records each signed
+  version's tag-specific XPI URL, SHA-256 hash, and Gecko minimum version.
+  Drafts and prereleases stay out of the feed.
 
 `web-ext` 10.5.0 emits one Android compatibility warning because Firefox for
 Android did not support the consent manifest key until version 142. VideoPaste
@@ -134,6 +138,11 @@ review notes synchronized whenever data handling changes.
    unresolved validation or review messages. Test the release XPI in a clean
    Firefox 140+ profile, restart Firefox, and confirm the extension remains
    installed and can reach the registered native host.
+9. Verify the [update feed](https://raw.githubusercontent.com/GrantWasil/VideoPaste/refs/heads/firefox-updates/updates.json)
+   lists the new version and the XPI hash from `SHA256SUMS`. Once a previous
+   signed release with the feed is available, install it in a clean profile
+   and choose **Check for Updates** in `about:addons`. Verify the installed
+   version changes to the newly released version.
 
 The workflow can also be rerun manually with **Run workflow** and an existing
 release tag. It refuses to sign a version whose tag does not match the manifest

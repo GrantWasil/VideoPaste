@@ -25,6 +25,11 @@ assert.match(
   /^[a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+$/,
   "Manifest V3 signing requires a stable Gecko extension ID"
 );
+assert.equal(
+  geckoSettings.update_url,
+  "https://raw.githubusercontent.com/GrantWasil/VideoPaste/refs/heads/firefox-updates/updates.json",
+  "Installed copies must be able to find future signed releases at the same HTTPS URL"
+);
 assert.ok(
   Number.parseFloat(geckoSettings.strict_min_version) >= 140,
   "Firefox 140+ is required for built-in data-transmission consent"

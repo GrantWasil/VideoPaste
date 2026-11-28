@@ -29,8 +29,8 @@ Then:
 The source build has the stable Chrome extension ID
 `okkpnnbniecihdbgfndcnknjeoajbhnf`. The
 [Chrome Web Store item](https://chromewebstore.google.com/detail/imfheadlgpfgpaiemfciehhbjkbhmjfl)
-has ID `imfheadlgpfgpaiemfciehhbjkbhmjfl` and is pending review. The native-host
-installer authorizes both exact IDs so Store and unpacked builds can use the
+has ID `imfheadlgpfgpaiemfciehhbjkbhmjfl`. The native-host installer
+authorizes both exact IDs so Store and unpacked builds can use the
 same local helper. The packaging script removes the development-only `key`
 field from the upload ZIP so it cannot conflict with the Store-assigned item
 identity.
