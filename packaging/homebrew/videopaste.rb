@@ -1,5 +1,5 @@
 cask "videopaste" do
-  version "0.2.1"
+  version "0.3.0"
   sha256 :no_check # Replace with the release DMG SHA-256 when publishing to a Homebrew tap.
 
   url "https://github.com/GrantWasil/VideoPaste/releases/download/v#{version}/VideoPaste-#{version}.dmg"
