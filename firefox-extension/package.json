@@ -9,7 +9,7 @@
   "scripts": {
     "check": "node --check content/runtime.js && node --check content/videopaste.js && node --check background/native-bridge.js",
     "lint:addon": "web-ext lint --source-dir . --self-hosted --ignore-files README.md package.json package-lock.json \"tests/**\"",
-    "test": "npm run check && npm run test:release && npm run test:manifest && npm run test:codes && npm run test:bridge && npm run test:overlay && npm run test:x && npm run test:package && npm run test:updates",
+    "test": "npm run check && npm run test:release && npm run test:manifest && npm run test:codes && npm run test:shared && npm run test:bridge && npm run test:overlay && npm run test:x && npm run test:package && npm run test:updates",
     "test:bridge": "node tests/native-bridge-test.cjs",
     "test:codes": "node tests/error-codes-test.cjs",
     "test:manifest": "node tests/manifest-policy-test.cjs",
@@ -17,6 +17,7 @@
     "test:overlay": "node tests/overlay-test.cjs",
     "test:package": "../scripts/test-firefox-package.sh",
     "test:release": "node tests/release-version-test.cjs",
+    "test:shared": "node ../scripts/sync-extension-shared.cjs --check",
     "test:updates": "node tests/update-feed-test.cjs",
     "test:x": "node tests/x-overlay-test.cjs"
   },

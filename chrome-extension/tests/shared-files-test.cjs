@@ -1,9 +1,18 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { checkSharedFiles } = require("../../scripts/sync-extension-shared.cjs");
 
 const chromeRoot = path.resolve(__dirname, "..");
 const firefoxRoot = path.resolve(chromeRoot, "../firefox-extension");
+
+const drift = checkSharedFiles();
+assert.deepEqual(
+  drift,
+  [],
+  `Shared extension files or SHADOW_BUTTON_STYLES drifted (run \`node scripts/sync-extension-shared.cjs\`):\n- ${drift.join("\n- ")}`
+);
+
 const sharedFiles = [
   "content/videopaste.css",
   "content/videopaste.js",
