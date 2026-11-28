@@ -5,11 +5,11 @@
 <h1 align="center">VideoPaste</h1>
 
 <p align="center">
-  <a href="https://github.com/GrantWasil/VideoPaste/releases/download/v0.2.1/videopaste-firefox-0.2.1.xpi">
-    <img src="https://img.shields.io/badge/Firefox-Install%20Extension-FF7139?style=for-the-badge&logo=firefoxbrowser&logoColor=white" alt="Install VideoPaste for Firefox">
+  <a href="https://addons.mozilla.org/en-US/firefox/addon/videopaste/">
+    <img src="https://img.shields.io/badge/Firefox%20Add--ons-Install%20Extension-FF7139?style=for-the-badge&logo=firefoxbrowser&logoColor=white" alt="Install VideoPaste from Firefox Add-ons">
   </a>
   <a href="https://chromewebstore.google.com/detail/imfheadlgpfgpaiemfciehhbjkbhmjfl">
-    <img src="https://img.shields.io/badge/Chrome%20Web%20Store-Pending%20Review-4285F4?style=for-the-badge" alt="VideoPaste for Chrome is pending Chrome Web Store review">
+    <img src="https://img.shields.io/badge/Chrome%20Web%20Store-Install%20Extension-4285F4?style=for-the-badge" alt="Install VideoPaste from Chrome Web Store">
   </a>
 </p>
 
@@ -27,7 +27,8 @@
 > VideoPaste for macOS remains a source-distributed public beta. The Chrome
 > extension is available from the
 > [Chrome Web Store](https://chromewebstore.google.com/detail/imfheadlgpfgpaiemfciehhbjkbhmjfl).
-> Firefox and Zen can install the Mozilla-signed XPI from GitHub Releases.
+> Install the Firefox and Zen extension from
+> [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/videopaste/).
 
 <img width="800" height="789" alt="CleanShot 2026-07-24 at 20 44 02" src="https://github.com/user-attachments/assets/4de203eb-8f66-40ca-a5c8-3a6229e09276" />
 
@@ -66,7 +67,7 @@ until you remove them or optional automatic cleanup moves them to Trash.
 - [`yt-dlp`](https://github.com/yt-dlp/yt-dlp), required for all Reddit and
   X/Twitter copying
 
-## Install a Firefox release
+## Install in Firefox or Zen
 
 The Firefox extension still requires the local VideoPaste app and native
 helper. Build and register those components:
@@ -87,27 +88,23 @@ helper. Build and register those components:
    open "dist/VideoPaste.app"
    ```
 
-3. Open the matching [VideoPaste release](https://github.com/GrantWasil/VideoPaste/releases),
-   download `videopaste-firefox-<version>.xpi`, and optionally verify it with
-   `SHA256SUMS`.
-4. In Firefox, open `about:addons`, choose the gear menu, choose
-   **Install Add-on From File…**, and select the XPI.
-5. Restart Firefox once and confirm VideoPaste remains listed in
-   `about:addons`.
+3. Open [VideoPaste on Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/videopaste/)
+   in Firefox or Zen, choose **Add to Firefox**, and approve the install.
+4. Reload any open Reddit, X, or Twitter tabs.
 
-Firefox and Zen automatically update signed installations starting with 0.2.1
-when add-on updates are enabled.
+For file installation, download the signed XPI from the matching
+[GitHub release](https://github.com/GrantWasil/VideoPaste/releases) and
+choose **Install Add-on From File…** in `about:addons`.
 
 ## Updating
 
 The extensions and the app are released together under one version. Update the
 extension first, then the app.
 
-1. **Firefox and Zen** update VideoPaste automatically starting with 0.2.1.
-   If you have 0.2.0 or earlier, install the current signed XPI from the
-   [VideoPaste release](https://github.com/GrantWasil/VideoPaste/releases) once
-   using **Install Add-on From File…** in `about:addons`. You can check for
-   later versions from the gear menu in `about:addons`.
+1. **Firefox and Zen** get VideoPaste updates from Firefox Add-ons when
+   automatic updates are enabled. The GitHub update feed also upgrades
+   existing 0.2.1 installs to the store version. You can check for updates
+   from the gear menu in `about:addons`.
 2. **Chrome:** nothing to do. Chrome updates an extension installed from the
    Chrome Web Store by itself once the Store publishes the new version. An
    unpacked source build updates with step 3: afterwards, reload it in
