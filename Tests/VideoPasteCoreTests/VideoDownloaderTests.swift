@@ -113,15 +113,34 @@ final class VideoDownloaderTests: XCTestCase {
     )
   }
 
+  func testMapsMissingFFmpegToFFmpegUnavailable() {
+    let messages = [
+      "ERROR: ffmpeg and ffprobe not found. Please install them.",
+      "ERROR: You have requested merging of multiple formats but ffmpeg is not installed.",
+      "ERROR: Postprocessing: ffprobe and ffmpeg not found. Please install or provide the path using --ffmpeg-location",
+    ]
+
+    for message in messages {
+      let error = VideoDownloader.helperError(from: message)
+      XCTAssertEqual(error, .ffmpegUnavailable, "Expected ffmpegUnavailable for: \(message)")
+      XCTAssertEqual(error.code, .ffmpegMissing)
+      XCTAssertTrue(
+        error.localizedDescription.contains("brew install ffmpeg"),
+        "Expected error message to mention brew install ffmpeg"
+      )
+    }
+  }
+
   func testDoesNotMapMissingLocalToolToUnavailablePost() {
     let error = VideoDownloader.helperError(
-      from: "ERROR: ffmpeg and ffprobe not found. Please install them."
+      from: "ERROR: phantomjs not found. Please install it."
     )
 
     XCTAssertEqual(
-      error.localizedDescription,
-      "ERROR: ffmpeg and ffprobe not found. Please install them."
+      error,
+      .helperFailed("ERROR: phantomjs not found. Please install it.")
     )
+    XCTAssertEqual(error.code, .failed)
   }
 
   func testYTDLPArgumentsDisableCookiesAndLimitMultiVideoPostsToOneItem() throws {
@@ -146,6 +165,233 @@ final class VideoDownloaderTests: XCTestCase {
       ]
     )
     XCTAssertEqual(arguments.last, sourceURL.absoluteString)
+  }
+
+  func testYTDLPArgumentsUseExplicitXVideoIndexForMultiVideoPosts() throws {
+    let cases: [(String, String)] = [
+      ("https://x.com/videopaste/status/1800000000000000000/video/2", "2"),
+      ("https://twitter.com/videopaste/status/1800000000000000000/video/3?s=20", "3"),
+      ("https://mobile.x.com/i/web/status/1800000000000000000/video/4/", "4"),
+      ("https://x.com/videopaste/status/1800000000000000000/video/1", "1"),
+      ("https://x.com/videopaste/status/1800000000000000000/video/0", "1"),
+      ("https://x.com/videopaste/status/1800000000000000000/video/abc", "1"),
+      ("https://www.reddit.com/r/videos/comments/example/video/2/", "1"),
+    ]
+
+    for (rawURL, expectedItem) in cases {
+      let sourceURL = try XCTUnwrap(URL(string: rawURL))
+      let arguments = VideoDownloader.ytdlpArguments(
+        sourceURL: sourceURL,
+        outputTemplate: "/tmp/videopaste-video.%(ext)s"
+      )
+      let flagIndex = try XCTUnwrap(arguments.firstIndex(of: "--playlist-items"))
+      XCTAssertEqual(
+        arguments[flagIndex + 1],
+        expectedItem,
+        "Unexpected --playlist-items value for \(rawURL)"
+      )
+    }
+  }
+
+  func testTimestampedBaseNamePreventsSameSecondCollisionsAndKeepsManagedPrefix() {
+    let fixedDate = Date(timeIntervalSince1970: 1_732_750_000)
+    let names = (0..<20).map { _ in VideoDownloader.timestampedBaseName(date: fixedDate) }
+
+    XCTAssertEqual(Set(names).count, names.count)
+    for name in names {
+      XCTAssertTrue(
+        name.hasPrefix("videopaste-video-"),
+        "Expected managed prefix for \(name)"
+      )
+      let suffix = name.split(separator: "-").last.map(String.init) ?? ""
+      XCTAssertEqual(suffix.count, 6, "Expected 6-character suffix in \(name)")
+      XCTAssertTrue(
+        suffix.allSatisfy { $0.isHexDigit },
+        "Expected hex suffix in \(name)"
+      )
+    }
+  }
+
+  func testToolSearchDirectoriesIncludeExpectedLocationsAndEnvironmentPath() {
+    let directories = VideoDownloader.toolSearchDirectories(
+      environmentPath: "/custom/tools/bin:/opt/homebrew/bin:/another/bin/",
+      homeDirectoryPath: "/Users/example"
+    )
+
+    XCTAssertEqual(
+      Array(directories.prefix(6)),
+      [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/opt/local/bin",
+        "/Users/example/.local/bin",
+        "/custom/tools/bin",
+        "/another/bin",
+      ]
+    )
+    XCTAssertTrue(directories.contains("/usr/bin"))
+    XCTAssertEqual(Set(directories).count, directories.count)
+  }
+
+  func testLocateYTDLPFindsExecutableInSearchDirectories() throws {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let fakeBinary = tempDir.appendingPathComponent("yt-dlp")
+    try "#!/bin/sh\nexit 0\n".write(to: fakeBinary, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o755],
+      ofItemAtPath: fakeBinary.path
+    )
+
+    let found = VideoDownloader.locateYTDLP(searchDirectories: ["/nonexistent/bin", tempDir.path])
+    XCTAssertEqual(found?.standardizedFileURL, fakeBinary.standardizedFileURL)
+  }
+
+  func testDownloadWithYTDLPDrainsLargeStdoutAndStderrWithoutDeadlocking() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let helperScript = tempDir.appendingPathComponent("fake-yt-dlp.sh")
+    let scriptBody = """
+      #!/bin/sh
+      set -eu
+      output_template=""
+      while [ "$#" -gt 0 ]; do
+        if [ "$1" = "--output" ]; then
+          output_template="$2"
+          shift 2
+          continue
+        fi
+        shift
+      done
+      output_file="${output_template%.%(ext)s}.mp4"
+      printf 'fake-video-bytes' > "$output_file"
+      # Write >128 KB to both stdout and stderr to exceed the 64 KB macOS pipe buffer.
+      python3 -c 'import sys; sys.stdout.write("o" * 140000 + "\\n"); sys.stderr.write("e" * 140000 + "\\n")'
+      printf '%s\\n' "$output_file"
+      """
+    try scriptBody.write(to: helperScript, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o755],
+      ofItemAtPath: helperScript.path
+    )
+
+    let sourceURL = try XCTUnwrap(
+      URL(string: "https://x.com/videopaste/status/1800000000000000000")
+    )
+    let downloaded = try await VideoDownloader.downloadWithYTDLP(
+      from: sourceURL,
+      into: tempDir,
+      helperURL: helperScript,
+      timeout: .seconds(15)
+    )
+
+    XCTAssertTrue(FileManager.default.fileExists(atPath: downloaded.fileURL.path))
+    XCTAssertEqual(downloaded.byteCount, 16)
+    XCTAssertTrue(downloaded.fileURL.lastPathComponent.hasPrefix("videopaste-video-"))
+  }
+
+  func testDownloadWithYTDLPTimesOutAndTerminatesHangingSubprocess() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let pidFile = tempDir.appendingPathComponent("helper.pid")
+    let helperScript = tempDir.appendingPathComponent("hanging-yt-dlp.sh")
+    let scriptBody = """
+      #!/bin/sh
+      printf '%s' "$$" > "\(pidFile.path)"
+      exec /bin/sleep 30
+      """
+    try scriptBody.write(to: helperScript, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o755],
+      ofItemAtPath: helperScript.path
+    )
+
+    let sourceURL = try XCTUnwrap(
+      URL(string: "https://x.com/videopaste/status/1800000000000000000")
+    )
+
+    do {
+      _ = try await VideoDownloader.downloadWithYTDLP(
+        from: sourceURL,
+        into: tempDir,
+        helperURL: helperScript,
+        timeout: .milliseconds(300)
+      )
+      XCTFail("Expected downloadWithYTDLP to time out")
+    } catch let error as VideoDownloadError {
+      XCTAssertEqual(error, .timedOut)
+    }
+
+    if let pidText = try? String(contentsOf: pidFile, encoding: .utf8),
+      let pid = Int32(pidText.trimmingCharacters(in: .whitespacesAndNewlines))
+    {
+      try await Task.sleep(for: .milliseconds(100))
+      XCTAssertNotEqual(kill(pid, 0), 0, "Expected timed-out subprocess to be terminated")
+    }
+  }
+
+  func testDownloadWithYTDLPCancellationTerminatesSubprocess() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let pidFile = tempDir.appendingPathComponent("cancel.pid")
+    let helperScript = tempDir.appendingPathComponent("cancellable-yt-dlp.sh")
+    let scriptBody = """
+      #!/bin/sh
+      printf '%s' "$$" > "\(pidFile.path)"
+      exec /bin/sleep 30
+      """
+    try scriptBody.write(to: helperScript, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o755],
+      ofItemAtPath: helperScript.path
+    )
+
+    let sourceURL = try XCTUnwrap(
+      URL(string: "https://x.com/videopaste/status/1800000000000000000")
+    )
+
+    let task = Task {
+      try await VideoDownloader.downloadWithYTDLP(
+        from: sourceURL,
+        into: tempDir,
+        helperURL: helperScript,
+        timeout: .seconds(30)
+      )
+    }
+
+    // Wait briefly until the script has written its PID file.
+    for _ in 0..<50 {
+      if FileManager.default.fileExists(atPath: pidFile.path) {
+        break
+      }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+
+    task.cancel()
+
+    do {
+      _ = try await task.value
+      XCTFail("Expected downloadWithYTDLP to throw CancellationError")
+    } catch is CancellationError {
+      // Expected
+    }
+
+    let pidText = try String(contentsOf: pidFile, encoding: .utf8)
+    let pid = try XCTUnwrap(Int32(pidText.trimmingCharacters(in: .whitespacesAndNewlines)))
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertNotEqual(kill(pid, 0), 0, "Expected cancelled subprocess to be terminated")
   }
 
   func testPassesSignedRedditManifestURLsToYTDLPUnchanged() throws {
