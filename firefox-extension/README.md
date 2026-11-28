@@ -6,7 +6,7 @@ bundled native helper to download the MP4 and place the file on the macOS
 clipboard. The button shows **Loading…** followed by **Copied!** without opening
 the VideoPaste app window.
 
-## Install a signed release
+## Install in Firefox or Zen
 
 Install `yt-dlp`, which is required for all Reddit and X/Twitter copying, then
 build the app and register its native helper for Firefox and Chrome from the
@@ -18,19 +18,13 @@ brew install yt-dlp
 ./scripts/install-videopaste-native-host.sh
 ```
 
-Then download `videopaste-firefox-<version>.xpi` and `SHA256SUMS` from the
-matching [VideoPaste release](https://github.com/GrantWasil/VideoPaste/releases).
-Optionally verify the checksum, then:
+Then open [VideoPaste on Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/videopaste/)
+in Firefox or Zen and choose **Add to Firefox**. With add-on updates enabled,
+the browser installs later approved versions automatically.
 
-1. Open `about:addons` in Firefox.
-2. Open the gear menu and choose **Install Add-on From File…**
-3. Select the downloaded XPI.
-4. Restart Firefox and confirm VideoPaste remains installed.
-
-Release XPIs are Mozilla-signed and persist across browser restarts. Firefox
-and Zen automatically update VideoPaste starting with 0.2.1 when add-on
-updates are enabled. Install a current signed XPI once to upgrade from 0.2.0
-or earlier.
+For file installation, download the signed XPI from the matching
+[VideoPaste release](https://github.com/GrantWasil/VideoPaste/releases) and
+choose **Install Add-on From File…** in `about:addons`.
 
 ## Install a development build
 
