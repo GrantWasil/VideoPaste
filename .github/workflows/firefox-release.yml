@@ -10,6 +10,10 @@ on:
         description: Existing GitHub release tag to sign and update, in the form v<version>
         required: true
         type: string
+      collect_approved_xpi:
+        description: Fetch an already approved AMO version without submitting it again
+        type: boolean
+        default: false
 
 concurrency:
   group: firefox-release-${{ github.event.release.tag_name || inputs.tag }}
@@ -21,6 +25,7 @@ env:
 jobs:
   build-and-sign:
     name: Validate and sign
+    if: github.event_name != 'release' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: firefox-release
@@ -40,7 +45,13 @@ jobs:
       - name: Confirm the official release exists
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"
+        run: |
+          stable="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease) | not')"
+          if [[ "$stable" != true ]]; then
+            echo "::error::Only a stable, published release can be submitted to Firefox Add-ons"
+            exit 1
+          fi
 
       - name: Set up Node.js
         uses: actions/setup-node@v6
@@ -63,6 +74,8 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          channel="$(node -p 'require("./firefox-extension/amo-metadata.json").categories ? "listed" : "unlisted"')"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
 
       - name: Install locked development tools
         run: npm ci --prefix firefox-extension --no-audit
@@ -77,24 +90,34 @@ jobs:
         run: ./scripts/package-firefox-extension.sh
 
       - name: Validate the exact signing package
+        env:
+          AMO_CHANNEL: ${{ steps.version.outputs.channel }}
         run: |
           mkdir -p dist/firefox-signing-source
           unzip -q \
             "dist/videopaste-firefox-${{ steps.version.outputs.version }}.zip" \
             -d dist/firefox-signing-source
-          ./firefox-extension/node_modules/.bin/web-ext lint \
+          args=()
+          if [[ "$AMO_CHANNEL" == unlisted ]]; then
+            args+=(--self-hosted)
+          fi
+          ./firefox-extension/node_modules/.bin/web-ext lint "${args[@]}" \
             --no-config-discovery \
-            --self-hosted \
             --source-dir "$PWD/dist/firefox-signing-source"
 
       - name: Submit to AMO and download the signed XPI
+        if: ${{ !inputs.collect_approved_xpi }}
         env:
           WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
           WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          AMO_CHANNEL: ${{ steps.version.outputs.channel }}
         run: |
           if [[ -z "${WEB_EXT_API_KEY:-}" || -z "${WEB_EXT_API_SECRET:-}" ]]; then
             echo "::error::The firefox-release environment requires AMO_JWT_ISSUER and AMO_JWT_SECRET"
             exit 1
+          fi
+          if [[ "$AMO_CHANNEL" == listed ]]; then
+            node scripts/publish-amo-privacy-policy.mjs
           fi
           mkdir -p dist/firefox-signed
           ./firefox-extension/node_modules/.bin/web-ext sign \
@@ -103,9 +126,27 @@ jobs:
             --source-dir "$PWD/dist/firefox-signing-source" \
             --artifacts-dir "$PWD/dist/firefox-signed" \
             --amo-metadata "$PWD/firefox-extension/amo-metadata.json" \
-            --channel unlisted \
+            --channel "$AMO_CHANNEL" \
             --timeout 120000 \
             --approval-timeout 1200000
+
+      - name: Download the previously approved Mozilla Add-ons version
+        if: inputs.collect_approved_xpi
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          id="$(node -p 'encodeURIComponent(require("./firefox-extension/manifest.json").browser_specific_settings.gecko.id)')"
+          metadata="$(curl --fail --silent --show-error \
+            "https://addons.mozilla.org/api/v5/addons/addon/$id/versions/$VERSION/")"
+          url="$(jq -er --arg version "$VERSION" \
+            'select(.version == $version and .file.status == "public") | .file.url' <<< "$metadata")"
+          hash="$(jq -er '.file.hash | select(test("^sha256:[a-f0-9]{64}$"))' <<< "$metadata")"
+          [[ "$url" == https://addons.mozilla.org/* ]]
+          mkdir -p dist/firefox-signed
+          xpi="dist/firefox-signed/videopaste-firefox-$VERSION.xpi"
+          curl --fail --silent --show-error --location "$url" \
+            --output "$xpi"
+          printf '%s  %s\n' "${hash#sha256:}" "$xpi" | sha256sum --check
 
       - name: Prepare release assets
         run: |
@@ -193,7 +234,7 @@ jobs:
           if [[ "$stable" != true ]]; then
             exit 0
           fi
-          if ! node -e 'process.exit(require("./firefox-extension/manifest.json").browser_specific_settings.gecko.update_url ? 0 : 1)'; then
+          if [[ ! -f scripts/publish-firefox-update.sh ]]; then
             echo "This release predates the Firefox update feed."
             exit 0
           fi
