@@ -14,6 +14,11 @@ const chromeProductDirectories = [
   "Google/Chrome Canary",
   "Google/Chrome for Testing",
   "Google/ChromeForTesting",
+  "BraveSoftware/Brave-Browser",
+  "Arc/User Data",
+  "Microsoft Edge",
+  "Vivaldi",
+  "Chromium",
 ];
 
 try {

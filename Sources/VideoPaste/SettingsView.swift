@@ -12,6 +12,7 @@ struct SettingsView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 20) {
       header
+      SetupStatusSection()
       cleanupSettings
       actions
       safetyNote

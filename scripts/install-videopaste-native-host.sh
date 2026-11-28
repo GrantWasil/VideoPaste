@@ -25,6 +25,11 @@ CHROME_PRODUCT_DIRS=(
   "Google/Chrome Canary"
   "Google/Chrome for Testing"
   "Google/ChromeForTesting"
+  "BraveSoftware/Brave-Browser"
+  "Arc/User Data"
+  "Microsoft Edge"
+  "Vivaldi"
+  "Chromium"
 )
 CHROME_MANIFEST_PATHS=()
 TEMP_MANIFEST=""
