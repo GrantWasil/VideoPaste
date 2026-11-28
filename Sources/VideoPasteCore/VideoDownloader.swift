@@ -10,10 +10,11 @@ public struct DownloadedVideo: Sendable {
   }
 }
 
-public enum VideoDownloadError: LocalizedError {
+public enum VideoDownloadError: LocalizedError, Equatable, Sendable {
   case invalidURL
   case unsupportedURL
   case downloaderUnavailable
+  case ffmpegUnavailable
   case badServerResponse
   case serverRejected(Int)
   case emptyDownload
@@ -21,6 +22,7 @@ public enum VideoDownloadError: LocalizedError {
   case authenticationRequired
   case unavailablePost
   case noVideo
+  case timedOut
   case helperFailed(String)
   case outputMissing
 
@@ -34,6 +36,11 @@ public enum VideoDownloadError: LocalizedError {
       return """
         VideoPaste needs yt-dlp to download Reddit and X video. Install it \
         by running “brew install yt-dlp” in Terminal, then try again.
+        """
+    case .ffmpegUnavailable:
+      return """
+        VideoPaste needs ffmpeg to merge video and audio. Install it by \
+        running “brew install ffmpeg” in Terminal, then try again.
         """
     case .badServerResponse:
       return "The video host returned an unreadable response."
@@ -54,6 +61,8 @@ public enum VideoDownloadError: LocalizedError {
       return "This post is unavailable or has been deleted."
     case .noVideo:
       return "This post doesn’t contain a supported video."
+    case .timedOut:
+      return "The video download timed out. Please try again."
     case .helperFailed(let message):
       return message
     case .outputMissing:
@@ -84,7 +93,9 @@ extension VideoDownloadError {
       return Self.linkIsGone(httpStatus: statusCode) ? .unavailable : .failed
     case .downloaderUnavailable:
       return .ytdlpMissing
-    case .invalidURL, .unsupportedURL, .badServerResponse, .emptyDownload,
+    case .ffmpegUnavailable:
+      return .ffmpegMissing
+    case .timedOut, .invalidURL, .unsupportedURL, .badServerResponse, .emptyDownload,
       .helperFailed, .outputMissing:
       return .failed
     }
@@ -210,45 +221,84 @@ public enum VideoDownloader {
       return true
     }
 
-    let supportedXHosts = [
-      "x.com",
-      "www.x.com",
-      "m.x.com",
-      "mobile.x.com",
-      "twitter.com",
-      "www.twitter.com",
-      "m.twitter.com",
-      "mobile.twitter.com",
-    ]
+    return parseXStatusURL(url) != nil
+  }
+
+  private static let supportedXHosts: Set<String> = [
+    "x.com",
+    "www.x.com",
+    "m.x.com",
+    "mobile.x.com",
+    "twitter.com",
+    "www.twitter.com",
+    "m.twitter.com",
+    "mobile.twitter.com",
+  ]
+
+  private static func parseXStatusURL(_ url: URL) -> (postID: Substring, videoIndex: Int?)? {
+    guard let scheme = url.scheme?.lowercased(),
+      scheme == "https" || scheme == "http"
+    else {
+      return nil
+    }
+
+    let host = url.host?.lowercased() ?? ""
     guard supportedXHosts.contains(host) else {
-      return false
+      return nil
     }
 
     let pathComponents = url.path
       .split(separator: "/", omittingEmptySubsequences: true)
 
-    let postID: Substring
+    let postIDIndex: Int
     if pathComponents.count >= 3,
       isXUsername(pathComponents[0]),
       pathComponents[1].lowercased() == "status"
     {
-      postID = pathComponents[2]
+      postIDIndex = 2
     } else if pathComponents.count >= 4,
       pathComponents[0].lowercased() == "i",
       pathComponents[1].lowercased() == "web",
       pathComponents[2].lowercased() == "status"
     {
-      postID = pathComponents[3]
+      postIDIndex = 3
     } else {
-      return false
+      return nil
     }
 
-    return !postID.isEmpty
-      && postID.utf8.allSatisfy { (48...57).contains($0) }
+    let postID = pathComponents[postIDIndex]
+    guard !postID.isEmpty, postID.utf8.allSatisfy({ (48...57).contains($0) }) else {
+      return nil
+    }
+
+    var videoIndex: Int?
+    if pathComponents.count >= postIDIndex + 3,
+      pathComponents[postIDIndex + 1].lowercased() == "video"
+    {
+      let rawIndex = pathComponents[postIDIndex + 2]
+      if !rawIndex.isEmpty,
+        rawIndex.utf8.allSatisfy({ (48...57).contains($0) }),
+        let parsed = Int(rawIndex),
+        parsed >= 1
+      {
+        videoIndex = parsed
+      }
+    }
+
+    return (postID: postID, videoIndex: videoIndex)
   }
 
   static func helperError(from errorOutput: String) -> VideoDownloadError {
     let normalized = errorOutput.lowercased()
+
+    if normalized.contains("ffmpeg and ffprobe not found")
+      || normalized.contains("ffprobe and ffmpeg not found")
+      || normalized.contains("ffmpeg not found")
+      || normalized.contains("ffmpeg is not installed")
+      || normalized.contains("please install ffmpeg")
+    {
+      return .ffmpegUnavailable
+    }
 
     if normalized.contains("account is protected")
       || normalized.contains("not authorized to view")
@@ -315,18 +365,21 @@ public enum VideoDownloader {
     }
   }
 
+  static let defaultYTDLPTimeout: Duration = .seconds(120)
+
   static func ytdlpArguments(
     sourceURL: URL,
     outputTemplate: String
   ) -> [String] {
-    [
+    let playlistItem = parseXStatusURL(sourceURL)?.videoIndex.map(String.init) ?? "1"
+    return [
       // Keep downloads public-only even when the user has a yt-dlp config.
       "--ignore-config",
       "--no-cookies",
       "--no-cookies-from-browser",
       "--no-playlist",
       // X multi-video posts can still expand without an explicit item cap.
-      "--playlist-items", "1",
+      "--playlist-items", playlistItem,
       "--no-progress",
       "--merge-output-format", "mp4",
       "--remux-video", "mp4",
@@ -417,116 +470,148 @@ public enum VideoDownloader {
     return DownloadedVideo(fileURL: destination, byteCount: fileSize)
   }
 
-  private static func downloadWithYTDLP(
+  static func downloadWithYTDLP(
     from sourceURL: URL,
     into outputDirectory: URL,
-    helperURL: URL
+    helperURL: URL,
+    timeout: Duration = defaultYTDLPTimeout
   ) async throws -> DownloadedVideo {
+    try Task.checkCancellation()
     try FileManager.default.createDirectory(
       at: outputDirectory,
       withIntermediateDirectories: true
     )
 
-    return try await Task.detached(priority: .userInitiated) {
-      let baseName = timestampedBaseName()
-      let outputTemplate =
-        outputDirectory
-        .appendingPathComponent("\(baseName).%(ext)s")
-        .path
+    let baseName = timestampedBaseName()
+    let outputTemplate =
+      outputDirectory
+      .appendingPathComponent("\(baseName).%(ext)s")
+      .path
 
-      let process = Process()
-      let standardOutput = Pipe()
-      let standardError = Pipe()
+    let process = Process()
+    let standardOutput = Pipe()
+    let standardError = Pipe()
 
-      process.executableURL = helperURL
-      process.arguments = ytdlpArguments(
-        sourceURL: sourceURL,
-        outputTemplate: outputTemplate
+    process.executableURL = helperURL
+    process.arguments = ytdlpArguments(
+      sourceURL: sourceURL,
+      outputTemplate: outputTemplate
+    )
+    process.standardOutput = standardOutput
+    process.standardError = standardError
+    process.currentDirectoryURL = outputDirectory
+
+    var environment = ProcessInfo.processInfo.environment
+    environment["PATH"] = toolSearchDirectories(
+      environmentPath: environment["PATH"]
+    ).joined(separator: ":")
+    process.environment = environment
+
+    let controller = RunningProcessController(process: process)
+    let result = try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        controller.start(
+          standardOutput: standardOutput,
+          standardError: standardError,
+          timeout: timeout,
+          continuation: continuation
+        )
+      }
+    } onCancel: {
+      controller.cancel()
+    }
+
+    let output = String(decoding: result.stdout, as: UTF8.self)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let errorOutput = String(decoding: result.stderr, as: UTF8.self)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+
+    guard result.terminationStatus == 0 else {
+      throw helperError(from: errorOutput)
+    }
+
+    let printedPath =
+      output
+      .split(separator: "\n")
+      .last
+      .map(String.init)
+    let candidate = printedPath.map {
+      URL(fileURLWithPath: $0, isDirectory: false)
+    }
+
+    let finalURL: URL
+    if let candidate, FileManager.default.fileExists(atPath: candidate.path) {
+      finalURL = candidate
+    } else {
+      let files = try FileManager.default.contentsOfDirectory(
+        at: outputDirectory,
+        includingPropertiesForKeys: [.fileSizeKey],
+        options: [.skipsHiddenFiles]
       )
-      process.standardOutput = standardOutput
-      process.standardError = standardError
-      process.currentDirectoryURL = outputDirectory
-
-      var environment = ProcessInfo.processInfo.environment
-      environment["PATH"] = [
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
-        "/usr/bin",
-        "/bin",
-        "/usr/sbin",
-        "/sbin",
-      ].joined(separator: ":")
-      process.environment = environment
-
-      do {
-        try process.run()
-      } catch {
-        throw VideoDownloadError.helperFailed(
-          "yt-dlp could not start: \(error.localizedDescription)"
-        )
+      guard
+        let matchingFile = files.first(where: {
+          $0.lastPathComponent.hasPrefix(baseName)
+        })
+      else {
+        throw VideoDownloadError.outputMissing
       }
+      finalURL = matchingFile
+    }
 
-      process.waitUntilExit()
+    let values = try finalURL.resourceValues(forKeys: [.fileSizeKey])
+    let fileSize = Int64(values.fileSize ?? 0)
+    guard fileSize > 0 else {
+      throw VideoDownloadError.emptyDownload
+    }
 
-      let outputData = standardOutput.fileHandleForReading.readDataToEndOfFile()
-      let errorData = standardError.fileHandleForReading.readDataToEndOfFile()
-      let output = String(decoding: outputData, as: UTF8.self)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-      let errorOutput = String(decoding: errorData, as: UTF8.self)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-
-      guard process.terminationStatus == 0 else {
-        throw helperError(from: errorOutput)
-      }
-
-      let printedPath =
-        output
-        .split(separator: "\n")
-        .last
-        .map(String.init)
-      let candidate = printedPath.map {
-        URL(fileURLWithPath: $0, isDirectory: false)
-      }
-
-      let finalURL: URL
-      if let candidate, FileManager.default.fileExists(atPath: candidate.path) {
-        finalURL = candidate
-      } else {
-        let files = try FileManager.default.contentsOfDirectory(
-          at: outputDirectory,
-          includingPropertiesForKeys: [.fileSizeKey],
-          options: [.skipsHiddenFiles]
-        )
-        guard
-          let matchingFile = files.first(where: {
-            $0.lastPathComponent.hasPrefix(baseName)
-          })
-        else {
-          throw VideoDownloadError.outputMissing
-        }
-        finalURL = matchingFile
-      }
-
-      let values = try finalURL.resourceValues(forKeys: [.fileSizeKey])
-      let fileSize = Int64(values.fileSize ?? 0)
-      guard fileSize > 0 else {
-        throw VideoDownloadError.emptyDownload
-      }
-
-      return DownloadedVideo(fileURL: finalURL, byteCount: fileSize)
-    }.value
+    return DownloadedVideo(fileURL: finalURL, byteCount: fileSize)
   }
 
-  private static func locateYTDLP() -> URL? {
-    let candidates = [
-      "/opt/homebrew/bin/yt-dlp",
-      "/usr/local/bin/yt-dlp",
+  static func toolSearchDirectories(
+    environmentPath: String? = ProcessInfo.processInfo.environment["PATH"],
+    homeDirectoryPath: String = FileManager.default.homeDirectoryForCurrentUser.path
+  ) -> [String] {
+    let defaultDirectories = [
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "/opt/local/bin",
+      URL(fileURLWithPath: homeDirectoryPath)
+        .appendingPathComponent(".local/bin", isDirectory: true)
+        .path,
+    ]
+    let environmentDirectories = (environmentPath ?? "")
+      .split(separator: ":")
+      .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+      .map { ($0 as NSString).expandingTildeInPath }
+    let systemDirectories = [
+      "/usr/bin",
+      "/bin",
+      "/usr/sbin",
+      "/sbin",
     ]
 
-    return
-      candidates
-      .map { URL(fileURLWithPath: $0) }
-      .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    var seen = Set<String>()
+    var directories: [String] = []
+    for rawDirectory in defaultDirectories + environmentDirectories + systemDirectories {
+      let normalized =
+        rawDirectory.count > 1 && rawDirectory.hasSuffix("/")
+        ? String(rawDirectory.dropLast())
+        : rawDirectory
+      if seen.insert(normalized).inserted {
+        directories.append(normalized)
+      }
+    }
+    return directories
+  }
+
+  static func locateYTDLP(
+    searchDirectories: [String] = toolSearchDirectories(),
+    fileManager: FileManager = .default
+  ) -> URL? {
+    searchDirectories
+      .map { URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent("yt-dlp") }
+      .first { fileManager.isExecutableFile(atPath: $0.path) }
   }
 
   private static func uniqueDestination(in directory: URL) -> URL {
@@ -545,10 +630,174 @@ public enum VideoDownloader {
     return destination
   }
 
-  private static func timestampedBaseName() -> String {
+  static func timestampedBaseName(date: Date = Date()) -> String {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.dateFormat = "yyyy-MM-dd-HHmmss"
-    return "videopaste-video-\(formatter.string(from: Date()))"
+    let uniqueToken = String(UUID().uuidString.prefix(6)).lowercased()
+    return "videopaste-video-\(formatter.string(from: date))-\(uniqueToken)"
+  }
+}
+
+private struct ProcessResult: Sendable {
+  let terminationStatus: Int32
+  let stdout: Data
+  let stderr: Data
+}
+
+private final class DataBox: @unchecked Sendable {
+  var data = Data()
+}
+
+private final class RunningProcessController: @unchecked Sendable {
+  private let lock = NSLock()
+  private let process: Process
+  private var continuation: CheckedContinuation<ProcessResult, Error>?
+  private var timeoutTimer: DispatchSourceTimer?
+  private var isStarted = false
+  private var isFinished = false
+  private var isCancelled = false
+
+  init(process: Process) {
+    self.process = process
+  }
+
+  deinit {
+    timeoutTimer?.cancel()
+  }
+
+  func start(
+    standardOutput: Pipe,
+    standardError: Pipe,
+    timeout: Duration,
+    continuation: CheckedContinuation<ProcessResult, Error>
+  ) {
+    let group = DispatchGroup()
+
+    lock.lock()
+    if isCancelled {
+      isFinished = true
+      lock.unlock()
+      continuation.resume(throwing: CancellationError())
+      return
+    }
+
+    self.continuation = continuation
+    group.enter()
+    process.terminationHandler = { _ in
+      group.leave()
+    }
+
+    do {
+      try process.run()
+    } catch {
+      process.terminationHandler = nil
+      self.continuation = nil
+      isFinished = true
+      lock.unlock()
+      group.leave()
+      continuation.resume(
+        throwing: VideoDownloadError.helperFailed(
+          "yt-dlp could not start: \(error.localizedDescription)"
+        )
+      )
+      return
+    }
+
+    isStarted = true
+    let timer = DispatchSource.makeTimerSource(
+      queue: DispatchQueue.global(qos: .utility)
+    )
+    timer.schedule(deadline: .now() + Self.dispatchTimeout(for: timeout))
+    timer.setEventHandler { [weak self] in
+      self?.handleTimeout()
+    }
+    timeoutTimer = timer
+    timer.resume()
+    lock.unlock()
+
+    let stdoutBox = DataBox()
+    let stderrBox = DataBox()
+
+    group.enter()
+    DispatchQueue.global(qos: .userInitiated).async {
+      stdoutBox.data = (try? standardOutput.fileHandleForReading.readToEnd()) ?? Data()
+      group.leave()
+    }
+
+    group.enter()
+    DispatchQueue.global(qos: .userInitiated).async {
+      stderrBox.data = (try? standardError.fileHandleForReading.readToEnd()) ?? Data()
+      group.leave()
+    }
+
+    group.notify(queue: DispatchQueue.global(qos: .userInitiated)) {
+      self.handleCompletion(stdout: stdoutBox.data, stderr: stderrBox.data)
+    }
+  }
+
+  func cancel() {
+    terminate(with: CancellationError())
+  }
+
+  private func handleTimeout() {
+    terminate(with: VideoDownloadError.timedOut)
+  }
+
+  private func terminate(with error: Error) {
+    lock.lock()
+    if error is CancellationError {
+      isCancelled = true
+    }
+    guard !isFinished else {
+      lock.unlock()
+      return
+    }
+    isFinished = true
+    let continuation = self.continuation
+    self.continuation = nil
+    let timer = self.timeoutTimer
+    self.timeoutTimer = nil
+    let shouldTerminate = isStarted
+    lock.unlock()
+
+    timer?.cancel()
+    if shouldTerminate, process.isRunning {
+      process.terminate()
+    }
+    continuation?.resume(throwing: error)
+  }
+
+  private func handleCompletion(stdout: Data, stderr: Data) {
+    lock.lock()
+    guard !isFinished else {
+      lock.unlock()
+      return
+    }
+    isFinished = true
+    let continuation = self.continuation
+    self.continuation = nil
+    let timer = self.timeoutTimer
+    self.timeoutTimer = nil
+    lock.unlock()
+
+    timer?.cancel()
+    continuation?.resume(
+      returning: ProcessResult(
+        terminationStatus: process.terminationStatus,
+        stdout: stdout,
+        stderr: stderr
+      )
+    )
+  }
+
+  private static func dispatchTimeout(
+    for duration: Duration
+  ) -> DispatchTimeInterval {
+    let (seconds, attoseconds) = duration.components
+    let clampedSeconds = max(0, seconds)
+    let milliseconds =
+      clampedSeconds * 1_000 + max(0, attoseconds) / 1_000_000_000_000_000
+    return .milliseconds(Int(min(milliseconds, Int64(Int.max))))
   }
 }

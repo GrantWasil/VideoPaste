@@ -788,6 +788,14 @@
       },
     ],
     [
+      "ffmpeg_missing",
+      {
+        label: "Setup needed",
+        tooltip:
+          "VideoPaste needs ffmpeg to merge video and audio. Install it by running “brew install ffmpeg” in Terminal, then try again.",
+      },
+    ],
+    [
       "helper_unreachable",
       {
         label: "Setup needed",
