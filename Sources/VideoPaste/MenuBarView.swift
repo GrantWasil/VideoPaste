@@ -44,7 +44,7 @@ struct MenuBarView: View {
       VStack(alignment: .leading, spacing: 2) {
         Text("VideoPaste")
           .font(.headline)
-        Text("Paste a video into Signal")
+        Text("Paste a video anywhere")
           .font(.caption)
           .foregroundStyle(.secondary)
       }
@@ -83,15 +83,21 @@ struct MenuBarView: View {
       .foregroundStyle(.secondary)
 
     case .downloading:
-      Label("Fetching the video…", systemImage: "arrow.down.circle")
-        .foregroundStyle(.secondary)
+      HStack(spacing: 8) {
+        Label("Fetching the video…", systemImage: "arrow.down.circle")
+          .foregroundStyle(.secondary)
+        Spacer()
+        Button("Cancel", role: .cancel, action: model.cancelDownload)
+          .buttonStyle(.bordered)
+          .controlSize(.small)
+      }
 
     case .success(let video):
       HStack(alignment: .top, spacing: 8) {
         Image(systemName: "checkmark.circle.fill")
           .foregroundStyle(.green)
         VStack(alignment: .leading, spacing: 2) {
-          Text("Copied and ready for Signal")
+          Text("Copied and ready to paste")
             .font(.callout.weight(.medium))
           Text(video.fileURL.lastPathComponent)
             .font(.caption)

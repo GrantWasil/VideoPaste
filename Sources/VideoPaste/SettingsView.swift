@@ -1,8 +1,10 @@
+import AppKit
 import SwiftUI
 import VideoPasteCore
 
 struct SettingsView: View {
   @ObservedObject var model: AppModel
+  @StateObject private var launchAtLogin = LaunchAtLoginController()
   @AppStorage(CleanupPreferences.isEnabledKey) private var isCleanupEnabled = false
   @AppStorage(CleanupPreferences.retentionAmountKey) private var retentionAmount =
     CleanupPreferences.defaultRetentionAmount
@@ -12,13 +14,25 @@ struct SettingsView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 20) {
       header
+      SetupStatusSection()
+      launchAtLoginSettings
       cleanupSettings
       actions
       safetyNote
     }
     .padding(24)
     .frame(width: 520)
-    .onAppear(perform: normalizeStoredValues)
+    .onAppear {
+      normalizeStoredValues()
+      launchAtLogin.refresh()
+    }
+    .onReceive(
+      NotificationCenter.default.publisher(
+        for: NSApplication.didBecomeActiveNotification
+      )
+    ) { _ in
+      launchAtLogin.refresh()
+    }
     .onChange(of: retentionAmount) { _ in
       normalizeRetentionAmount()
     }
@@ -33,10 +47,51 @@ struct SettingsView: View {
       VStack(alignment: .leading, spacing: 2) {
         Text("Settings")
           .font(.title2.weight(.semibold))
-        Text("Manage how long downloaded videos stay on your Mac.")
+        Text("Manage startup behavior and how long downloaded videos stay on your Mac.")
           .font(.callout)
           .foregroundStyle(.secondary)
       }
+    }
+  }
+
+  private var launchAtLoginSettings: some View {
+    GroupBox {
+      VStack(alignment: .leading, spacing: 10) {
+        Toggle(
+          "Launch VideoPaste at login",
+          isOn: Binding(
+            get: { launchAtLogin.isEnabled },
+            set: { launchAtLogin.setEnabled($0) }
+          )
+        )
+        .toggleStyle(.switch)
+        .disabled(!launchAtLogin.isSupportedInCurrentBundle)
+
+        Text(
+          "Keeping VideoPaste running in the menu bar ensures automatic cleanup runs after restarts."
+        )
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+
+        if let statusMessage = launchAtLogin.statusMessage {
+          HStack(spacing: 8) {
+            Text(statusMessage)
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+
+            if launchAtLogin.requiresApproval {
+              Spacer()
+              Button("Open Login Items…") {
+                launchAtLogin.openSystemSettings()
+              }
+              .controlSize(.small)
+            }
+          }
+        }
+      }
+      .padding(6)
     }
   }
 

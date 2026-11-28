@@ -5,11 +5,14 @@ const { chromium } = require("playwright");
 const SIGNED_HLS_URL =
   "https://v.redd.it/8wr8yqv3ks0i1/HLSPlaylist.m3u8?f=sd%2CsubsAll%2ChlsSpecOrder&v=1&a=1796935256%2Csignature";
 
-async function openFixture(browser, runtimeNamespace, markup) {
+async function openFixture(browser, runtimeNamespace, markup, beforeScripts) {
   const page = await browser.newPage();
   // Fixture media must never be fetched from Reddit by the test browser.
   await page.route("**/*", (route) => route.abort());
   await page.setContent(markup);
+  if (beforeScripts) {
+    await beforeScripts(page);
+  }
   await page.evaluate((runtimeNamespace) => {
     window.__vpNativeMessages = [];
     window.__vpNativeResolvers = [];
@@ -1022,6 +1025,360 @@ async function testErrorResetsAfterATap(browser, runtimeNamespace) {
   await page.close();
 }
 
+async function testUnrelatedMutationsAvoidRescansAndRedundantAttachments(
+  browser,
+  runtimeNamespace
+) {
+  const page = await openFixture(
+    browser,
+    runtimeNamespace,
+    `
+      <main id="feed">
+        <shreddit-post permalink="/r/videos/comments/example/post/">
+          <shreddit-player
+            id="feed-player"
+            src="${SIGNED_HLS_URL.replaceAll("&", "&amp;")}"
+            style="display: block; height: 225px; width: 400px;"
+          >
+            <video src="blob:https://www.reddit.com/example"></video>
+          </shreddit-player>
+          <span id="timer">0:00</span>
+          <div id="chrome-slot"></div>
+        </shreddit-post>
+      </main>
+    `,
+    async (page) => {
+      await page.evaluate(() => {
+        const NativeResizeObserver = window.ResizeObserver;
+        window.__vpResizeObserverCount = 0;
+        window.ResizeObserver = class extends NativeResizeObserver {
+          constructor(callback) {
+            super(callback);
+            window.__vpResizeObserverCount += 1;
+          }
+        };
+      });
+    }
+  );
+
+  const button = page.locator(".vp-copy-button");
+  await button.waitFor();
+  assert.equal(await button.count(), 1);
+
+  const metrics = await page.evaluate(async () => {
+    // Allow any initial shadow-check frame from page load to settle first.
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))
+    );
+
+    const originalButton = document.querySelector(".vp-copy-button");
+    const resizeObserversBefore = window.__vpResizeObserverCount;
+
+    let documentQueryAllCalls = 0;
+    const originalQuerySelectorAll = document.querySelectorAll.bind(document);
+    document.querySelectorAll = (...args) => {
+      documentQueryAllCalls += 1;
+      return originalQuerySelectorAll(...args);
+    };
+
+    let rafCalls = 0;
+    const originalRAF = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (callback) => {
+      rafCalls += 1;
+      return originalRAF(callback);
+    };
+
+    const player = document.querySelector("#feed-player");
+    const timer = document.querySelector("#timer");
+    const slot = document.querySelector("#chrome-slot");
+
+    // Simulate noisy feed/player updates: timers, attributes, tooltips, nested chrome.
+    for (let i = 1; i <= 10; i += 1) {
+      timer.textContent = `0:${String(i).padStart(2, "0")}`;
+      player.setAttribute("data-playback-second", String(i));
+      const tooltip = document.createElement("div");
+      tooltip.className = "hover-tooltip";
+      tooltip.textContent = `Tooltip ${i}`;
+      slot.append(tooltip);
+      const card = document.createElement("div");
+      const count = document.createElement("span");
+      count.textContent = `${i}k views`;
+      card.append(count);
+      slot.append(card);
+      tooltip.remove();
+    }
+
+    await new Promise((resolve) =>
+      originalRAF(() => originalRAF(resolve))
+    );
+
+    document.querySelectorAll = originalQuerySelectorAll;
+    window.requestAnimationFrame = originalRAF;
+
+    return {
+      buttonCount: document.querySelectorAll(".vp-copy-button").length,
+      sameButton:
+        document.querySelector(".vp-copy-button") === originalButton,
+      documentQueryAllCalls,
+      rafCalls,
+      newResizeObservers:
+        window.__vpResizeObserverCount - resizeObserversBefore,
+    };
+  });
+
+  assert.equal(
+    metrics.buttonCount,
+    1,
+    "Unrelated DOM mutations must not duplicate buttons"
+  );
+  assert.equal(
+    metrics.sameButton,
+    true,
+    "Unrelated DOM mutations must keep the existing button mounted"
+  );
+  assert.equal(
+    metrics.documentQueryAllCalls,
+    0,
+    "Unrelated DOM mutations must not trigger full-document querySelectorAll rescans"
+  );
+  assert.equal(
+    metrics.rafCalls,
+    0,
+    "Unrelated DOM mutations must not queue requestAnimationFrame scans"
+  );
+  assert.equal(
+    metrics.newResizeObservers,
+    0,
+    "Unrelated DOM mutations must not recreate ResizeObservers"
+  );
+
+  await page.close();
+}
+
+async function testRemovedPlayerDisconnectsObserversAndReattachesCleanly(
+  browser,
+  runtimeNamespace
+) {
+  const page = await openFixture(
+    browser,
+    runtimeNamespace,
+    `
+      <div id="feed">
+        <shreddit-post id="light-post">
+          <div
+            id="light-player"
+            class="reddit-video-player-root"
+            data-hls-url="${SIGNED_HLS_URL.replaceAll("&", "&amp;")}"
+            style="height: 225px; width: 400px;"
+          >
+            <video src="blob:https://old.reddit.com/light"></video>
+          </div>
+        </shreddit-post>
+      </div>
+    `,
+    async (page) => {
+      await page.evaluate(() => {
+        const NativeResizeObserver = window.ResizeObserver;
+        const NativeMutationObserver = window.MutationObserver;
+        window.__vpResizeRecords = [];
+        window.__vpMutationRecords = [];
+
+        window.ResizeObserver = class extends NativeResizeObserver {
+          constructor(callback) {
+            super(callback);
+            this.__vpRecord = { targets: [], disconnected: false };
+            window.__vpResizeRecords.push(this.__vpRecord);
+          }
+
+          observe(target, options) {
+            this.__vpRecord.targets.push(target);
+            return super.observe(target, options);
+          }
+
+          disconnect() {
+            this.__vpRecord.disconnected = true;
+            return super.disconnect();
+          }
+        };
+
+        window.MutationObserver = class extends NativeMutationObserver {
+          constructor(callback) {
+            super(callback);
+            this.__vpRecord = { targets: [], disconnected: false };
+            window.__vpMutationRecords.push(this.__vpRecord);
+          }
+
+          observe(target, options) {
+            this.__vpRecord.targets.push(target);
+            return super.observe(target, options);
+          }
+
+          disconnect() {
+            this.__vpRecord.disconnected = true;
+            return super.disconnect();
+          }
+        };
+      });
+    }
+  );
+
+  const lightButton = page.locator("#light-player .vp-copy-button");
+  await lightButton.waitFor();
+
+  const lightLifecycle = await page.evaluate(async () => {
+    const feed = document.querySelector("#feed");
+    const post = document.querySelector("#light-post");
+    const player = document.querySelector("#light-player");
+    const recordsFor = (target) =>
+      window.__vpResizeRecords.filter((record) =>
+        record.targets.includes(target)
+      );
+
+    const beforeRemoval = recordsFor(player).map((r) => r.disconnected);
+
+    // Removing an ancestor post must disconnect the nested player's ResizeObserver.
+    post.remove();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const afterRemoval = recordsFor(player).map((r) => r.disconnected);
+
+    // Re-inserting the removed post must re-attach cleanly without duplicating buttons.
+    feed.append(post);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const afterReinsert = {
+      buttonCount: player.querySelectorAll(".vp-copy-button").length,
+      disconnectedStates: recordsFor(player).map((r) => r.disconnected),
+    };
+
+    return { beforeRemoval, afterRemoval, afterReinsert };
+  });
+
+  assert.deepEqual(
+    lightLifecycle.beforeRemoval,
+    [false],
+    "Initial light-DOM player must have one active ResizeObserver"
+  );
+  assert.deepEqual(
+    lightLifecycle.afterRemoval,
+    [true],
+    "Removing the video container must disconnect its ResizeObserver"
+  );
+  assert.equal(
+    lightLifecycle.afterReinsert.buttonCount,
+    1,
+    "Re-inserting a removed player must not duplicate its button"
+  );
+  assert.deepEqual(
+    lightLifecycle.afterReinsert.disconnectedStates,
+    [true, false],
+    "Re-inserting a removed player must attach a fresh active ResizeObserver"
+  );
+  assert.equal(
+    await urlSentOnClick(page, lightButton),
+    SIGNED_HLS_URL,
+    "A re-inserted player's button must still send its manifest URL"
+  );
+
+  const shadowLifecycle = await page.evaluate(async (signedHLSURL) => {
+    if (!customElements.get("shreddit-player")) {
+      customElements.define(
+        "shreddit-player",
+        class extends HTMLElement {
+          connectedCallback() {
+            if (this.shadowRoot) {
+              return;
+            }
+            const root = this.attachShadow({ mode: "open" });
+            const video = document.createElement("video");
+            video.src = "blob:https://www.reddit.com/shadow";
+            root.append(video);
+          }
+        }
+      );
+    }
+
+    const feed = document.querySelector("#feed");
+    const player = document.createElement("shreddit-player");
+    player.id = "removable-shadow-player";
+    player.setAttribute("src", signedHLSURL);
+    player.style.cssText =
+      "display: block; height: 225px; position: relative; width: 400px;";
+    feed.append(player);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const resizeForPlayer = () =>
+      window.__vpResizeRecords
+        .filter((record) => record.targets.includes(player))
+        .map((r) => r.disconnected);
+    const mutationForShadow = () =>
+      window.__vpMutationRecords
+        .filter((record) => record.targets.includes(player.shadowRoot))
+        .map((r) => r.disconnected);
+
+    const attached = {
+      buttons: player.shadowRoot.querySelectorAll(".vp-copy-button").length,
+      resize: resizeForPlayer(),
+      shadowMutation: mutationForShadow(),
+    };
+
+    player.remove();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const removed = {
+      resize: resizeForPlayer(),
+      shadowMutation: mutationForShadow(),
+    };
+
+    feed.append(player);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const reinserted = {
+      buttons: player.shadowRoot.querySelectorAll(".vp-copy-button").length,
+      resize: resizeForPlayer(),
+      shadowMutation: mutationForShadow(),
+    };
+
+    player.remove();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const removedAgain = {
+      resize: resizeForPlayer(),
+      shadowMutation: mutationForShadow(),
+    };
+
+    return { attached, removed, reinserted, removedAgain };
+  }, SIGNED_HLS_URL);
+
+  assert.deepEqual(shadowLifecycle.attached, {
+    buttons: 1,
+    resize: [false],
+    shadowMutation: [false],
+  });
+  assert.deepEqual(
+    shadowLifecycle.removed,
+    {
+      resize: [true],
+      shadowMutation: [true],
+    },
+    "Removing a shadow-DOM player must disconnect both its ResizeObserver and shadow-root MutationObserver"
+  );
+  assert.deepEqual(
+    shadowLifecycle.reinserted,
+    {
+      buttons: 1,
+      resize: [true, false],
+      shadowMutation: [true, false],
+    },
+    "Re-inserting a shadow-DOM player must cleanly re-observe without duplicating the button"
+  );
+  assert.deepEqual(
+    shadowLifecycle.removedAgain,
+    {
+      resize: [true, true],
+      shadowMutation: [true, true],
+    },
+    "Removing a re-inserted shadow-DOM player must disconnect its replacement observers"
+  );
+
+  await page.close();
+}
+
 async function run(runtimeNamespace) {
   const browser = await chromium.launch({ headless: true });
 
@@ -1035,6 +1392,14 @@ async function run(runtimeNamespace) {
     await testOldRedditRESPlayer(browser, runtimeNamespace);
     await testGIFPost(browser, runtimeNamespace);
     await testNoRedditHostedVideo(browser, runtimeNamespace);
+    await testUnrelatedMutationsAvoidRescansAndRedundantAttachments(
+      browser,
+      runtimeNamespace
+    );
+    await testRemovedPlayerDisconnectsObserversAndReattachesCleanly(
+      browser,
+      runtimeNamespace
+    );
   } finally {
     await browser.close();
   }

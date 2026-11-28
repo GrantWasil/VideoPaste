@@ -9,7 +9,7 @@
     <img src="https://img.shields.io/badge/Firefox-Install%20Extension-FF7139?style=for-the-badge&logo=firefoxbrowser&logoColor=white" alt="Install VideoPaste for Firefox">
   </a>
   <a href="https://chromewebstore.google.com/detail/imfheadlgpfgpaiemfciehhbjkbhmjfl">
-    <img src="https://img.shields.io/badge/Chrome%20Web%20Store-Pending%20Review-4285F4?style=for-the-badge" alt="VideoPaste for Chrome is pending Chrome Web Store review">
+    <img src="https://img.shields.io/badge/Chrome%20Web%20Store-Install%20Extension-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Install VideoPaste from the Chrome Web Store">
   </a>
 </p>
 
@@ -63,18 +63,21 @@ until you remove them or optional automatic cleanup moves them to Trash.
 - macOS 13 Ventura or newer
 - Firefox 140 or newer, or Chrome 105 or newer, for the browser extension
 - Swift 6.2 or newer when building from source
-- [`yt-dlp`](https://github.com/yt-dlp/yt-dlp), required for all Reddit and
-  X/Twitter copying
+- [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) and
+  [`ffmpeg`](https://ffmpeg.org/), required for all Reddit and X/Twitter
+  copying (`ffmpeg` merges separate Reddit HLS/DASH video and audio streams)
 
 ## Install a Firefox release
 
 The Firefox extension still requires the local VideoPaste app and native
 helper. Build and register those components:
 
-1. Install `yt-dlp`. It is required for all Reddit and X/Twitter copying:
+1. Install `yt-dlp` and `ffmpeg`. `yt-dlp` is required for all Reddit and
+   X/Twitter copying, and `ffmpeg` is required to merge Reddit video and audio
+   streams:
 
    ```sh
-   brew install yt-dlp
+   brew install yt-dlp ffmpeg
    ```
 
 2. Clone the tag matching the release, then build and register VideoPaste:
@@ -178,7 +181,8 @@ source files.
 
 ### From the Mac app
 
-1. Copy a `v.redd.it` video link or an X/Twitter post link.
+1. Copy a `v.redd.it` media URL, an X/Twitter post link, or a direct `.mp4`/`.mov`
+   media URL.
 2. Open VideoPaste from the menu bar.
 3. Choose **Download Link from Clipboard**.
 4. Paste the resulting MP4 with **⌘V**.
@@ -189,6 +193,13 @@ browser button.
 
 Closing the VideoPaste window leaves the menu-bar utility running. To stop it
 completely, open the menu-bar utility and choose **Quit VideoPaste**.
+
+### Automation
+
+VideoPaste registers the `videopaste://download?url=<encoded-url>` URL scheme
+as an optional macOS automation hook (for example, from Apple Shortcuts or
+Raycast). Pass a URL-encoded supported Reddit media URL or X/Twitter post link
+to download and copy it to your clipboard.
 
 ### What it can copy
 

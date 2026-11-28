@@ -48,6 +48,7 @@ public enum NativeErrorCode: String, Codable, Equatable, Sendable {
   case noVideo = "no_video"
   case unavailable
   case ytdlpMissing = "ytdlp_missing"
+  case ffmpegMissing = "ffmpeg_missing"
   /// Every other failure; the only one a retry might fix.
   case failed
 }

@@ -10,8 +10,15 @@ struct VideoPasteNativeHost {
       let sourceURL = try readRequest().acceptedURL()
       let video = try await VideoDownloader.download(from: sourceURL)
       try FileClipboardWriter.copy(video.fileURL)
-      if let historyStore = try? RecentVideoStore() {
-        _ = try? historyStore.record(video)
+      if let historyStore = try? RecentVideoStore(),
+        (try? historyStore.record(video)) != nil
+      {
+        DistributedNotificationCenter.default().postNotificationName(
+          RecentVideoStore.historyDidChangeNotification,
+          object: nil,
+          userInfo: nil,
+          deliverImmediately: true
+        )
       }
 
       response = .copied(fileName: video.fileURL.lastPathComponent)

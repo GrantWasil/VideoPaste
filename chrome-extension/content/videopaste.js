@@ -4,7 +4,12 @@
   const BUTTON_CLASS = "vp-copy-button";
   const POSITION_CLASS = "vp-position-anchor";
   const SHADOW_STYLE_ID = "vp-shadow-button-styles";
+  // BEGIN SYNCED SHADOW_BUTTON_STYLES (from content/videopaste.css; run `node scripts/sync-extension-shared.cjs`)
   const SHADOW_BUTTON_STYLES = `
+    .vp-position-anchor {
+      position: relative !important;
+    }
+
     .vp-copy-button {
       --vp-compact-width: 30px;
       --vp-expanded-width: 112px;
@@ -192,6 +197,7 @@
       opacity: 0 !important;
     }
   `;
+  // END SYNCED SHADOW_BUTTON_STYLES
   // New Reddit's player, under each name it has had. Its `src` holds the
   // manifest URL.
   const NEW_REDDIT_PLAYER_SELECTOR =
@@ -213,9 +219,13 @@
   ].join(",");
 
   const observedRoots = new WeakSet();
+  const attachedContainers = new Map();
+  const shadowObservers = new Map();
+  const pendingShadowPlayers = new Set();
+  const pendingUpgradeByTag = new Map();
   const DRAG_THRESHOLD_PX = 5;
   const extensionMessaging = globalThis.videoPasteRuntime;
-  let scanQueued = false;
+  let shadowCheckQueued = false;
 
   function clamp(value, minimum, maximum) {
     return Math.min(Math.max(value, minimum), maximum);
@@ -266,6 +276,31 @@
       event.clientX - containerRect.left - size.width / 2,
       event.clientY - containerRect.top - size.height / 2
     );
+  }
+
+  function observeContainerResize(button, container) {
+    if (typeof ResizeObserver !== "function") {
+      return null;
+    }
+
+    if (button.vpResizeObserver) {
+      return button.vpResizeObserver;
+    }
+
+    const resizeObserver = new ResizeObserver(() => {
+      const left = Number.parseFloat(
+        button.style.getPropertyValue("left")
+      );
+      const top = Number.parseFloat(
+        button.style.getPropertyValue("top")
+      );
+      if (Number.isFinite(left) && Number.isFinite(top)) {
+        setDraggedButtonPosition(button, container, left, top);
+      }
+    });
+    resizeObserver.observe(container);
+    button.vpResizeObserver = resizeObserver;
+    return resizeObserver;
   }
 
   function enableButtonDragging(button, container) {
@@ -354,21 +389,7 @@
     button.addEventListener("pointercancel", finishGesture);
     button.addEventListener("lostpointercapture", finishGesture);
 
-    if (typeof ResizeObserver === "function") {
-      const resizeObserver = new ResizeObserver(() => {
-        const left = Number.parseFloat(
-          button.style.getPropertyValue("left")
-        );
-        const top = Number.parseFloat(
-          button.style.getPropertyValue("top")
-        );
-        if (Number.isFinite(left) && Number.isFinite(top)) {
-          setDraggedButtonPosition(button, container, left, top);
-        }
-      });
-      resizeObserver.observe(container);
-      button.vpResizeObserver = resizeObserver;
-    }
+    observeContainerResize(button, container);
   }
 
   // Reads a URL the page holds. `text` is what gets sent: a signed URL must
@@ -788,6 +809,14 @@
       },
     ],
     [
+      "ffmpeg_missing",
+      {
+        label: "Setup needed",
+        tooltip:
+          "VideoPaste needs ffmpeg to merge video and audio. Install it by running “brew install ffmpeg” in Terminal, then try again.",
+      },
+    ],
+    [
       "helper_unreachable",
       {
         label: "Setup needed",
@@ -914,6 +943,50 @@
     return button;
   }
 
+  function disconnectContainerTracking(container, entry) {
+    entry.resizeObserver?.disconnect();
+    if (entry.button.vpResizeObserver === entry.resizeObserver) {
+      entry.button.vpResizeObserver = null;
+    }
+    window.clearTimeout(entry.button.vpResetTimer);
+    attachedContainers.delete(container);
+  }
+
+  function cleanupDisconnected() {
+    for (const [container, entry] of attachedContainers) {
+      if (container.isConnected && entry.button.isConnected) {
+        continue;
+      }
+      disconnectContainerTracking(container, entry);
+    }
+
+    for (const [shadowRoot, observer] of shadowObservers) {
+      if (shadowRoot.host?.isConnected) {
+        continue;
+      }
+      observer.disconnect();
+      shadowObservers.delete(shadowRoot);
+      observedRoots.delete(shadowRoot);
+    }
+
+    for (const player of pendingShadowPlayers) {
+      if (!player.isConnected) {
+        pendingShadowPlayers.delete(player);
+      }
+    }
+
+    for (const [tagName, players] of pendingUpgradeByTag) {
+      for (const player of players) {
+        if (!player.isConnected) {
+          players.delete(player);
+        }
+      }
+      if (players.size === 0) {
+        pendingUpgradeByTag.delete(tagName);
+      }
+    }
+  }
+
   function attachButton(element) {
     const mount = findButtonMount(element);
     if (!mount) {
@@ -921,6 +994,19 @@
     }
 
     const { container, mountRoot } = mount;
+    if (!container.isConnected) {
+      return;
+    }
+
+    const tracked = attachedContainers.get(container);
+    if (
+      tracked &&
+      tracked.button.parentNode === mountRoot &&
+      tracked.button.isConnected
+    ) {
+      return;
+    }
+
     container.dataset.vpButtonAttached = "true";
     container.classList.add(POSITION_CLASS);
 
@@ -932,28 +1018,118 @@
     if (button.parentNode !== mountRoot) {
       mountRoot.append(button);
     }
+
+    if (tracked && tracked.button !== button) {
+      disconnectContainerTracking(container, tracked);
+    }
+
+    const resizeObserver = observeContainerResize(button, container);
+    attachedContainers.set(container, { button, resizeObserver });
   }
 
-  function scan(root) {
-    root.querySelectorAll?.("video").forEach(attachButton);
-    root.querySelectorAll?.(PLAYER_SELECTOR).forEach((player) => {
-      attachButton(player);
-      if (player.shadowRoot) {
-        watchRoot(player.shadowRoot);
+  function queueShadowCheck(player) {
+    pendingShadowPlayers.add(player);
+    if (shadowCheckQueued) {
+      return;
+    }
+
+    shadowCheckQueued = true;
+    window.requestAnimationFrame(() => {
+      shadowCheckQueued = false;
+      const players = Array.from(pendingShadowPlayers);
+      pendingShadowPlayers.clear();
+      for (const candidate of players) {
+        if (!candidate.isConnected || !candidate.shadowRoot) {
+          continue;
+        }
+        attachButton(candidate);
+        watchRoot(candidate.shadowRoot);
       }
     });
   }
 
-  function queueScan() {
-    if (scanQueued) {
+  function waitForCustomElementUpgrade(player) {
+    const tagName = player.localName;
+    if (
+      !tagName.includes("-") ||
+      typeof customElements?.whenDefined !== "function" ||
+      customElements.get(tagName)
+    ) {
       return;
     }
 
-    scanQueued = true;
-    window.requestAnimationFrame(() => {
-      scanQueued = false;
-      scan(document);
-    });
+    let players = pendingUpgradeByTag.get(tagName);
+    if (!players) {
+      players = new Set();
+      pendingUpgradeByTag.set(tagName, players);
+      customElements.whenDefined(tagName).then(() => {
+        const waiting = pendingUpgradeByTag.get(tagName);
+        pendingUpgradeByTag.delete(tagName);
+        if (!waiting) {
+          return;
+        }
+        for (const candidate of waiting) {
+          if (!candidate.isConnected) {
+            continue;
+          }
+          if (candidate.shadowRoot) {
+            attachButton(candidate);
+            watchRoot(candidate.shadowRoot);
+          } else {
+            queueShadowCheck(candidate);
+          }
+        }
+      });
+    }
+    players.add(player);
+  }
+
+  function inspectPlayer(player) {
+    if (!player.isConnected) {
+      return;
+    }
+
+    attachButton(player);
+    if (player.shadowRoot) {
+      watchRoot(player.shadowRoot);
+      return;
+    }
+
+    if (player.localName.includes("-")) {
+      queueShadowCheck(player);
+      waitForCustomElementUpgrade(player);
+    }
+  }
+
+  function scan(root) {
+    if (typeof root.querySelectorAll !== "function") {
+      return;
+    }
+
+    root.querySelectorAll("video").forEach(attachButton);
+    root.querySelectorAll(PLAYER_SELECTOR).forEach(inspectPlayer);
+  }
+
+  function inspectElement(node) {
+    if (
+      node.classList?.contains(BUTTON_CLASS) ||
+      node.id === SHADOW_STYLE_ID
+    ) {
+      return;
+    }
+
+    if (node.matches("video")) {
+      attachButton(node);
+    }
+    if (node.matches(PLAYER_SELECTOR)) {
+      inspectPlayer(node);
+    }
+
+    if (node.childElementCount === 0) {
+      return;
+    }
+
+    scan(node);
   }
 
   function watchRoot(root) {
@@ -964,33 +1140,30 @@
     scan(root);
 
     const observer = new MutationObserver((mutations) => {
+      let hasRemovedNodes = false;
+      for (const mutation of mutations) {
+        if (mutation.removedNodes.length > 0) {
+          hasRemovedNodes = true;
+          break;
+        }
+      }
+      if (hasRemovedNodes) {
+        cleanupDisconnected();
+      }
+
       for (const mutation of mutations) {
         for (const node of mutation.addedNodes) {
           if (!(node instanceof Element)) {
             continue;
           }
-
-          if (node.matches("video")) {
-            attachButton(node);
-          }
-          if (node.matches(PLAYER_SELECTOR)) {
-            attachButton(node);
-            if (node.shadowRoot) {
-              watchRoot(node.shadowRoot);
-            }
-          }
-
-          node.querySelectorAll?.("video").forEach(attachButton);
-          node.querySelectorAll?.(PLAYER_SELECTOR).forEach((player) => {
-            attachButton(player);
-            if (player.shadowRoot) {
-              watchRoot(player.shadowRoot);
-            }
-          });
+          inspectElement(node);
         }
       }
-      queueScan();
     });
+
+    if (root instanceof ShadowRoot) {
+      shadowObservers.set(root, observer);
+    }
 
     observer.observe(
       root instanceof Document ? root.documentElement : root,

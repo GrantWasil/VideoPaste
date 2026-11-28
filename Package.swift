@@ -38,5 +38,5 @@ let package = Package(
       dependencies: ["VideoPasteCore"]
     ),
   ],
-  swiftLanguageModes: [.v5]
+  swiftLanguageModes: [.v6]
 )
