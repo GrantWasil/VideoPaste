@@ -18,7 +18,8 @@ final class AppModel: ObservableObject {
 
   private static let cleanupCheckInterval: TimeInterval = 15 * 60
   private var historyStore: RecentVideoStore?
-  private var cleanupTimer: Timer?
+  private nonisolated(unsafe) var cleanupTimer: Timer?
+  private nonisolated(unsafe) var historyObserver: (any NSObjectProtocol)?
 
   init() {
     do {
@@ -30,12 +31,25 @@ final class AppModel: ObservableObject {
       recentVideos = []
     }
 
+    historyObserver = DistributedNotificationCenter.default().addObserver(
+      forName: RecentVideoStore.historyDidChangeNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      Task { @MainActor [weak self] in
+        self?.reloadHistory()
+      }
+    }
+
     runAutomaticCleanup()
     startCleanupTimer()
   }
 
   deinit {
     cleanupTimer?.invalidate()
+    if let historyObserver {
+      DistributedNotificationCenter.default().removeObserver(historyObserver)
+    }
   }
 
   var isDownloading: Bool {

@@ -66,6 +66,57 @@ final class RecentVideoStoreTests: XCTestCase {
     XCTAssertEqual(videos.first?.byteCount, 20)
   }
 
+  func testConcurrentRecordsPreserveAllEntriesWithoutCorruptingJSON() async throws {
+    let directory = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let totalVideos = 20
+    let historyFileURL = directory.appendingPathComponent("history.json")
+    let store = try RecentVideoStore(
+      historyFileURL: historyFileURL,
+      maximumCount: totalVideos
+    )
+
+    let preparedVideos: [(DownloadedVideo, Date)] = try (0..<totalVideos).map { index in
+      let fileURL = try makeVideo(named: "concurrent-\(index).mp4", in: directory)
+      return (
+        DownloadedVideo(fileURL: fileURL, byteCount: Int64(index + 100)),
+        Date(timeIntervalSince1970: TimeInterval(1_000 + index))
+      )
+    }
+
+    try await withThrowingTaskGroup(of: Void.self) { group in
+      for (video, timestamp) in preparedVideos {
+        group.addTask {
+          try store.record(video, downloadedAt: timestamp)
+        }
+      }
+      try await group.waitForAll()
+    }
+
+    let rawData = try Data(contentsOf: historyFileURL)
+    let decodedVideos = try JSONDecoder().decode([RecentVideo].self, from: rawData)
+    let loadedVideos = try store.load()
+
+    XCTAssertEqual(decodedVideos.count, totalVideos)
+    XCTAssertEqual(loadedVideos.count, totalVideos)
+    XCTAssertEqual(
+      Set(loadedVideos.map(\.fileURL.lastPathComponent)),
+      Set((0..<totalVideos).map { "concurrent-\($0).mp4" })
+    )
+    XCTAssertEqual(
+      loadedVideos.map(\.fileURL.lastPathComponent),
+      (0..<totalVideos).reversed().map { "concurrent-\($0).mp4" }
+    )
+  }
+
+  func testHistoryDidChangeNotificationNameIsStable() {
+    XCTAssertEqual(
+      RecentVideoStore.historyDidChangeNotification.rawValue,
+      "com.grantwasil.videopaste.recentVideosDidChange"
+    )
+  }
+
   func testFindsOnlyExpiredVideoPasteDownloads() throws {
     let directory = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
